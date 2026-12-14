@@ -51,9 +51,11 @@ final class EventTapManager: @unchecked Sendable {
 
     @MainActor
     private func createEventTap(retryCount: Int = 0) {
+        // Include NX_SYSDEFINED (rawValue 14) to intercept the hardware Mac Mic/Dictation key (F5)
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
             | (1 << CGEventType.keyUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
+            | (1 << 14)
 
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
@@ -99,6 +101,6 @@ final class EventTapManager: @unchecked Sendable {
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        log.info("Event tap created and enabled successfully")
+        log.info("Event tap created and enabled=\(CGEvent.tapIsEnabled(tap: tap))")
     }
 }

@@ -69,4 +69,11 @@ final class ShortcutMatcher: @unchecked Sendable {
     func hasFnOnlyShortcut() -> Bool {
         findFnOnlyShortcut() != nil
     }
+
+    func hasMicShortcut() -> Bool {
+        lock.lock()
+        let current = shortcuts
+        lock.unlock()
+        return current.values.contains { $0.isMicKey }
+    }
 }

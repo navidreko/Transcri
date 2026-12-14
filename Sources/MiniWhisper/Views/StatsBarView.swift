@@ -31,10 +31,24 @@ private struct StatCard: View {
                 .foregroundColor(.primary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.primary.opacity(0.08))
+            ZStack {
+                RoundedRectangle(cornerRadius: 11)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.24),
+                                Color.white.opacity(0.05)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+            }
         )
     }
 }

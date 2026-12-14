@@ -38,10 +38,12 @@ final class CustomShortcutMonitor: @unchecked Sendable {
         }
         let hasToggleHandler = handlerRegistry.getKeyDownHandler(for: .toggleRecording) != nil
         log.info("Toggle recording handler registered: \(hasToggleHandler)")
+        HidMicRemapper.shared.sync(enabled: shortcutMatcher.hasMicShortcut())
         eventTapManager.start()
     }
     @MainActor func stop() {
         eventTapManager.stop()
+        HidMicRemapper.shared.disable()
         fnStateMachine.reset()
         activeShortcutsLock.lock()
         activeShortcuts.removeAll()
@@ -64,17 +66,24 @@ final class CustomShortcutMonitor: @unchecked Sendable {
 
     func reloadShortcuts() {
         shortcutMatcher.reloadShortcuts()
+        HidMicRemapper.shared.sync(enabled: shortcutMatcher.hasMicShortcut())
     }
 
     // MARK: - Event Processing
 
     private func processEvent(type: CGEventType, event: CGEvent) -> Bool {
-        let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-
-        if type == .flagsChanged {
-            return handleFlagsChanged(event: event, keyCode: keyCode)
+        // Handle NX_SYSDEFINED (rawValue 14) for hardware Mac Mic/Dictation key (F5)
+        if type.rawValue == 14 {
+            return handleSystemDefined(event: event)
         }
 
+        let rawKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+
+        if type == .flagsChanged {
+            return handleFlagsChanged(event: event, keyCode: rawKeyCode)
+        }
+
+        let keyCode = MicKeyCode.isMicKey(rawKeyCode) ? MicKeyCode.canonicalKeyCode : rawKeyCode
         let flags = event.flags
         let modifiers = flags.modifierFlags
         let fnPressed = fnStateMachine.isFnKeyDown || flags.contains(.maskSecondaryFn)
@@ -87,6 +96,36 @@ final class CustomShortcutMonitor: @unchecked Sendable {
             return result
         } else if type == .keyUp {
             return handleKeyUp(keyCode: keyCode)
+        }
+
+        return false
+    }
+
+    private func handleSystemDefined(event: CGEvent) -> Bool {
+        guard let nsEvent = NSEvent(cgEvent: event),
+              nsEvent.subtype.rawValue == 8 else { // NX_SUBTYPE_AUX_CONTROL_BUTTONS
+            return false
+        }
+
+        let data1 = nsEvent.data1
+        let sysKeyCode = UInt16((data1 & 0xFFFF_0000) >> 16)
+        let keyFlags = data1 & 0x0000_FFFF
+        let keyState = (keyFlags & 0xFF00) >> 8
+        let isRepeat = (keyFlags & 0x0001) != 0
+
+        guard MicKeyCode.isMicKey(sysKeyCode) else { return false }
+
+        if keyState == 0x0A { // Key down
+            if isRepeat {
+                return shortcutMatcher.hasMicShortcut()
+            }
+            let matched = handleKeyDown(keyCode: MicKeyCode.canonicalKeyCode, modifiers: [], fnPressed: false)
+            if matched {
+                log.info("Intercepted Mac Mic (F5) keyDown (sysKeyCode=\(sysKeyCode))")
+            }
+            return matched
+        } else if keyState == 0x0B { // Key up
+            return handleKeyUp(keyCode: MicKeyCode.canonicalKeyCode)
         }
 
         return false

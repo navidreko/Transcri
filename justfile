@@ -3,7 +3,7 @@ bundle_id := "com.miniwhisper.dev"
 signing_id := env("CODESIGN_IDENTITY", "-")
 dev_signing_id := env("DEV_CODESIGN_IDENTITY", "-")
 team_id := env("CODESIGN_TEAM_ID", "")
-install_path := "/Applications/MiniWhisper Dev.app"
+install_path := "/Applications/Transcri Dev.app"
 
 default:
     @just --list --unsorted
@@ -92,6 +92,7 @@ publish: github-release update-tap
 kill:
     -pkill -f "{{app_name}}" 2>/dev/null || true
     -pkill -f "MiniWhisper Dev" 2>/dev/null || true
+    -pkill -f "Transcri Dev" 2>/dev/null || true
 
 # Reset TCC permissions (use when permissions get stuck)
 [group('dev')]

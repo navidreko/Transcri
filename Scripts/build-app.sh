@@ -13,10 +13,10 @@ BUNDLE_ID_RELEASE="com.miniwhisper.app"
 
 if [[ "$BUILD_CONFIG" == "debug" ]]; then
     BUNDLE_ID="$BUNDLE_ID_DEBUG"
-    DISPLAY_NAME="MiniWhisper Dev"
+    DISPLAY_NAME="Transcri Dev"
 else
     BUNDLE_ID="$BUNDLE_ID_RELEASE"
-    DISPLAY_NAME="MiniWhisper"
+    DISPLAY_NAME="Transcri"
 fi
 
 echo "Building $APP_NAME ($BUILD_CONFIG)..."
@@ -82,9 +82,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << PLIST
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>NSHumanReadableCopyright</key>
-    <string>Copyright © 2026 Andy Tran. All rights reserved.</string>
+    <string>Copyright © 2026 NAVID. All rights reserved.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>MiniWhisper needs microphone access to record and transcribe speech.</string>
+    <string>Transcri needs microphone access to record and transcribe speech.</string>
 </dict>
 </plist>
 PLIST

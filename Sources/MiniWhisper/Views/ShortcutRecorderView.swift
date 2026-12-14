@@ -53,7 +53,8 @@ struct ShortcutRecorderView: View {
 
         let eventMask: CGEventMask =
             (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.flagsChanged.rawValue)
+            (1 << CGEventType.flagsChanged.rawValue) |
+            (1 << 14) // NX_SYSDEFINED for Mac Mic (F5) key
 
         let context = RecorderContext(
             onKeyDown: { keyCode, modifiers, fn in
@@ -86,7 +87,21 @@ struct ShortcutRecorderView: View {
                     return Unmanaged.passUnretained(event)
                 }
 
-                let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                if type.rawValue == 14 {
+                    if let nsEvent = NSEvent(cgEvent: event), nsEvent.subtype.rawValue == 8 {
+                        let data1 = nsEvent.data1
+                        let sysKeyCode = UInt16((data1 & 0xFFFF_0000) >> 16)
+                        let keyState = (data1 & 0x0000_FF00) >> 8
+                        if MicKeyCode.isMicKey(sysKeyCode) && keyState == 0x0A {
+                            DispatchQueue.main.async { ctx.onKeyDown(MicKeyCode.canonicalKeyCode, [], false) }
+                            return nil
+                        }
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+
+                let rawKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                let keyCode = MicKeyCode.isMicKey(rawKeyCode) ? MicKeyCode.canonicalKeyCode : rawKeyCode
                 let flags = event.flags
 
                 if type == .flagsChanged {

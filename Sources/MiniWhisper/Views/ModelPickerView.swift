@@ -15,8 +15,8 @@ struct ModelPickerView: View {
             VStack(spacing: 2) {
                 ModelRow(
                     icon: "bolt.fill",
-                    title: "English Only",
-                    subtitle: "Fast · English",
+                    title: "Parakeet v3",
+                    subtitle: "Fast · 25 languages (DE/EN/…)",
                     badge: nil,
                     isSelected: appState.transcriptionMode == .english
                 ) {
@@ -25,8 +25,8 @@ struct ModelPickerView: View {
 
                 ModelRow(
                     icon: "globe",
-                    title: "Multilingual",
-                    subtitle: "Auto-detect language",
+                    title: "Whisper Large v3 Turbo",
+                    subtitle: "Local · Multilingual",
                     badge: appState.whisper.modelExists ? nil : "547 MB",
                     isSelected: appState.transcriptionMode == .multilingual
                 ) {
@@ -46,6 +46,7 @@ struct ModelPickerView: View {
         }
         .padding(12)
         .frame(width: 260)
+        .tint(OrbTheme.accent)
     }
 }
 
@@ -63,7 +64,7 @@ private struct ModelRow: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 13))
-                    .foregroundColor(isSelected ? .accentColor : .secondary)
+                    .foregroundColor(isSelected ? OrbTheme.accent : .secondary)
                     .frame(width: 20)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -91,7 +92,7 @@ private struct ModelRow: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(OrbTheme.accent)
                 }
             }
             .padding(.horizontal, 10)

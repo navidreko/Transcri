@@ -8,6 +8,7 @@ import Observation
 final class PermissionsManager: Sendable {
     private(set) var microphoneGranted = false
     private(set) var accessibilityGranted = false
+    private(set) var inputMonitoringGranted = false
 
     var onAllGranted: (() -> Void)?
 
@@ -21,9 +22,8 @@ final class PermissionsManager: Sendable {
 
     func refresh() {
         microphoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        // CGEventTap with .defaultTap (active tap) only needs Accessibility, not Input Monitoring.
-        // Input Monitoring is for passive taps (.listenOnly).
         accessibilityGranted = AXIsProcessTrusted()
+        inputMonitoringGranted = CGPreflightListenEventAccess()
 
         if allGranted && !wasAllGranted {
             wasAllGranted = true
@@ -32,7 +32,7 @@ final class PermissionsManager: Sendable {
     }
 
     var allGranted: Bool {
-        microphoneGranted && accessibilityGranted
+        microphoneGranted && accessibilityGranted && inputMonitoringGranted
     }
 
     // MARK: - Requests
@@ -51,6 +51,10 @@ final class PermissionsManager: Sendable {
         AXIsProcessTrustedWithOptions(options)
     }
 
+    func requestInputMonitoring() {
+        CGRequestListenEventAccess()
+    }
+
     // MARK: - System Settings
 
     func openMicrophoneSettings() {
@@ -61,6 +65,12 @@ final class PermissionsManager: Sendable {
 
     func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openInputMonitoringSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
             NSWorkspace.shared.open(url)
         }
     }

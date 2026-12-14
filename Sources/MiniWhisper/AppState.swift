@@ -1,7 +1,12 @@
 import Foundation
 import Observation
 import AppKit
+import AVFoundation
 import UserNotifications
+import os.log
+@preconcurrency import FluidAudio
+
+private let appStateLog = Logger(subsystem: Logger.subsystem, category: "AppState")
 
 @Observable
 @MainActor
@@ -15,11 +20,15 @@ final class AppState: Sendable {
     let analyticsStore = AnalyticsStore()
     let permissions = PermissionsManager()
     let pasteboard = PasteboardService()
+    let modeProcessor = ModeProcessor()
+    let localLLM = LocalLLMManager()
     let toast = ToastWindowController.shared
 
     var replacementSettings = ReplacementSettings.load()
+    var modesSettings = ModesSettings.load()
     var transcriptionMode: TranscriptionMode = TranscriptionModeStorage.load()
     var customProviderSettings = CustomProviderSettings.load()
+    var liveTranscript: String = ""
 
     let maxRecordingDuration: TimeInterval = 600.0  // 10 minutes
     var warningDuration: TimeInterval { maxRecordingDuration * 0.8 }  // 8 minutes
@@ -28,6 +37,7 @@ final class AppState: Sendable {
     private var durationCheckTimer: Timer?
     private var currentRecordingId: String?
     private var captureTransitionInFlight = false
+    private var streamingFeedTask: Task<Void, Never>?
 
     var onRecordingStarted: (() -> Void)?
     var onRecordingEnded: (() -> Void)?
@@ -47,6 +57,7 @@ final class AppState: Sendable {
         recorder.onRecordingInterrupted = { [weak self] message in
             guard let self else { return }
             stopDurationChecks()
+            Task { await self.stopLiveStreaming() }
             onRecordingEnded?()
             currentRecordingId = nil
             captureTransitionInFlight = false
@@ -196,13 +207,7 @@ final class AppState: Sendable {
                 return
             }
 
-            let finalText: String
-            if replacementSettings.enabled {
-                let processor = ReplacementProcessor(rules: replacementSettings.enabledRules)
-                finalText = processor.apply(to: result.text)
-            } else {
-                finalText = result.text
-            }
+            let finalText = await applyReplacementsAndMode(result.text)
 
             pasteboard.copyAndPaste(finalText)
 
@@ -287,13 +292,7 @@ final class AppState: Sendable {
                 return
             }
 
-            let finalText: String
-            if replacementSettings.enabled {
-                let processor = ReplacementProcessor(rules: replacementSettings.enabledRules)
-                finalText = processor.apply(to: result.text)
-            } else {
-                finalText = result.text
-            }
+            let finalText = await applyReplacementsAndMode(result.text)
 
             pasteboard.copyAndPaste(finalText)
 
@@ -373,13 +372,7 @@ final class AppState: Sendable {
                 return
             }
 
-            let finalText: String
-            if replacementSettings.enabled {
-                let processor = ReplacementProcessor(rules: replacementSettings.enabledRules)
-                finalText = processor.apply(to: result.text)
-            } else {
-                finalText = result.text
-            }
+            let finalText = await applyReplacementsAndMode(result.text)
 
             let fileSize = (try? FileManager.default.attributesOfItem(atPath: newAudioURL.path)[.size] as? Int64) ?? 0
             let newRecording = Recording(
@@ -500,6 +493,7 @@ final class AppState: Sendable {
         do {
             try await recorder.startRecording(to: audioURL, resolvedDevice: resolvedDevice)
             startDurationChecks()
+            startLiveStreaming(sampleRate: recorder.actualSampleRate)
             onRecordingStarted?()
         } catch {
             toast.showError(title: "Recording Failed", message: error.localizedDescription)
@@ -516,6 +510,7 @@ final class AppState: Sendable {
         guard recorder.state.isRecording else { return }
 
         stopDurationChecks()
+        await stopLiveStreaming()
         onRecordingEnded?()
 
         let duration = recorder.currentDuration
@@ -555,6 +550,7 @@ final class AppState: Sendable {
         guard recorder.state.isRecording else { return }
 
         stopDurationChecks()
+        await stopLiveStreaming()
         onRecordingEnded?()
 
         let duration = recorder.currentDuration
@@ -599,6 +595,125 @@ final class AppState: Sendable {
 
     func reloadShortcuts() {
         CustomShortcutMonitor.shared.reloadShortcuts()
+    }
+
+    // MARK: - Modes & Live Streaming
+
+    private func applyReplacementsAndMode(_ rawText: String) async -> String {
+        var text = rawText
+        if replacementSettings.enabled {
+            let processor = ReplacementProcessor(rules: replacementSettings.enabledRules)
+            text = processor.apply(to: text)
+        }
+
+        guard modesSettings.enabled,
+              let profile = modesSettings.activeProfile,
+              !profile.isRaw else {
+            return text
+        }
+
+        do {
+            return try await modeProcessor.apply(text: text, profile: profile, settings: modesSettings)
+        } catch {
+            if modesSettings.fallbackToRawOnError {
+                toast.show(ToastMessage(
+                    type: .warning,
+                    title: "Mode Fallback",
+                    message: error.localizedDescription
+                ))
+                return text
+            }
+            toast.showError(title: "Mode Failed", message: error.localizedDescription)
+            return text
+        }
+    }
+
+    private func startLiveStreaming(sampleRate: Double) {
+        liveTranscript = ""
+        guard transcriptionMode == .english, parakeet.isInitialized else {
+            return
+        }
+
+        streamingFeedTask = Task { [weak self] in
+            var accumulated16k: [Float] = []
+            accumulated16k.reserveCapacity(16000 * 22)
+            let maxSamples = 16000 * 20
+            var hasDetectedSpeech = false
+            var samplesSinceLastPass = 0
+            var speechSamplesAddedSinceLastPass = false
+
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled, let self, self.recorder.state.isRecording else { break }
+
+                let rawSamples = self.recorder.drainStreamingSamples()
+                guard !rawSamples.isEmpty else { continue }
+
+                let resampled = Self.resampleLinearTo16k(rawSamples, from: sampleRate)
+                var sumSq: Float = 0
+                for s in resampled { sumSq += s * s }
+                let rms = sqrtf(sumSq / Float(max(1, resampled.count)))
+                if rms > 0.012 {
+                    hasDetectedSpeech = true
+                    speechSamplesAddedSinceLastPass = true
+                }
+
+                accumulated16k.append(contentsOf: resampled)
+                if accumulated16k.count > maxSamples {
+                    accumulated16k.removeFirst(accumulated16k.count - maxSamples)
+                }
+                samplesSinceLastPass += resampled.count
+
+                // Only run once real speech was detected and >= 0.35s of new audio arrived
+                guard hasDetectedSpeech,
+                      speechSamplesAddedSinceLastPass,
+                      accumulated16k.count >= 6400,
+                      samplesSinceLastPass >= 5600 else {
+                    continue
+                }
+
+                samplesSinceLastPass = 0
+                speechSamplesAddedSinceLastPass = false
+                let snapshot = accumulated16k
+
+                do {
+                    let text = try await self.parakeet.transcribeLiveSamples(snapshot)
+                    guard !Task.isCancelled, self.recorder.state.isRecording else { break }
+                    if !text.isEmpty {
+                        self.liveTranscript = text
+                    }
+                } catch {
+                    appStateLog.error("Live transcription pass failed: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    nonisolated private static func resampleLinearTo16k(_ samples: [Float], from sampleRate: Double) -> [Float] {
+        let targetRate = 16000.0
+        guard sampleRate > 0, abs(sampleRate - targetRate) > 1.0 else { return samples }
+        let ratio = sampleRate / targetRate
+        let outCount = Int(Double(samples.count) / ratio)
+        guard outCount > 0 else { return [] }
+        var out = [Float](repeating: 0, count: outCount)
+        let maxIdx = samples.count - 1
+        for i in 0..<outCount {
+            let pos = Double(i) * ratio
+            let idx = Int(pos)
+            let frac = Float(pos - Double(idx))
+            let s0 = samples[min(idx, maxIdx)]
+            let s1 = samples[min(idx + 1, maxIdx)]
+            out[i] = s0 + (s1 - s0) * frac
+        }
+        return out
+    }
+
+    private func stopLiveStreaming() async {
+        let task = streamingFeedTask
+        streamingFeedTask = nil
+        task?.cancel()
+        await task?.value
+        liveTranscript = ""
     }
 
 }

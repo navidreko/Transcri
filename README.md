@@ -1,99 +1,52 @@
-# MiniWhisper
+# Transcri
 
-A minimal macOS menu bar app for voice-to-text with fast English transcription via [Parakeet](https://github.com/FluidInference/FluidAudio) and multilingual transcription via [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Press a hotkey, speak, and the transcription is automatically pasted into the active app.
+Eine schnelle, lokale macOS-Menüleisten-App für Sprache-zu-Text im Liquid-Glass-Design – mit **Parakeet v3** (25 Sprachen inkl. Deutsch & Englisch direkt auf der Apple Neural Engine), **Live-Transkription**, **Metal Liquid Orb HUD** und **AI Modes** (Apple Intelligence, Ollama oder OpenAI-kompatibel).
 
-![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-blue)
-![Swift 6.0+](https://img.shields.io/badge/Swift-6.0%2B-orange)
-![License MIT](https://img.shields.io/github/license/andyhtran/MiniWhisper)
-![GitHub release](https://img.shields.io/github/v/release/andyhtran/MiniWhisper)
+---
 
-[Getting Started](#getting-started) · [Features](#features) · [Build](#build-commands)
+## Inhalt dieses Pakets
 
-<p align="center">
-  <img src=".github/screenshot.png" alt="MiniWhisper screenshot" width="520">
-</p>
+- **`App/Transcri.app`** – Fertig gebaute macOS-App (Release-Build für Apple Silicon, macOS 14+, Apple Intelligence ab macOS 26).
+- **`Source/`** – Kompletter Swift-Quellcode (Swift Package Manager, kein Xcode-Projekt nötig).
+- **`README.md`** – Diese Anleitung.
 
-## Getting Started
+---
 
-1. [**Download MiniWhisper**](https://github.com/andyhtran/MiniWhisper/releases/latest/download/MiniWhisper.dmg)
-2. Open the DMG and drag the app to your Applications folder
-3. Launch MiniWhisper from Applications (or search "MiniWhisper" in Spotlight)
-4. Grant microphone and accessibility permissions when prompted
-5. Look for the MiniWhisper icon in your menu bar (top-right of your screen)
-6. Press **Option + `** to start recording, press it again to stop — the transcription is pasted into the frontmost app
+## Installation (Fertige App)
 
-Press **Escape** to cancel a recording. To change the hotkey, click the MiniWhisper icon in the menu bar and set a new shortcut (e.g. **Fn**).
+1. Ziehe **`App/Transcri.app`** in deinen **`/Applications` (Programme)**-Ordner.
+2. Beim ersten Start (da die App lokal ad-hoc signiert ist):
+   - Rechtsklick auf `Transcri.app` → **Öffnen** (oder falls macOS blockiert: **Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen**, alternativ im Terminal: `xattr -dr com.apple.quarantine /Applications/Transcri.app`).
+3. Im **Welcome-Screen** einmalig die Berechtigungen freigeben:
+   - **Mikrofon** (für die Sprachaufnahme)
+   - **Bedienungshilfen (Accessibility)** & **Eingabeüberwachung (Input Monitoring)** (für globale Hotkeys & die Mac-Mikrofontaste F5)
+4. Klicke auf **Start Dictating** – ab jetzt startet ein Druck auf die **Mac-Mikrofontaste (F5)** direkt Transcri (und ersetzt das macOS-Diktier-Popup). Mit **`Esc`** brichst du eine laufende Aufnahme ab.
 
-<details>
-<summary>Other install methods</summary>
-
-### Homebrew
-
-```bash
-brew tap andyhtran/tap
-brew install --cask miniwhisper
-```
-
-To update:
-
-```bash
-brew update && brew upgrade --cask miniwhisper
-```
-
-### Build from source
-
-Requires macOS 14+ (Sonoma) and Swift 6+.
-
-```bash
-git clone https://github.com/andyhtran/MiniWhisper.git
-cd MiniWhisper
-just dev
-```
-
-</details>
+---
 
 ## Features
 
-- **Auto-paste** — transcriptions go straight into whatever app you're using
-- **Customizable hotkey** — change the toggle shortcut from the menu bar panel
-- **Text replacements** — auto-correct words or phrases after transcription
-- **Recording history** — browse and copy recent transcriptions
-- **Usage stats** — track recordings, speaking time, word count, and average WPM
-- **Multiple models** — switch between fast English-only (Parakeet) and multilingual auto-detect (whisper.cpp)
-- **On-device** — all processing happens locally on your Mac, nothing leaves your device
+- **Parakeet v3 (Standard):** Blitzschnelle, lokale Transkription für 25 europäische Sprachen (inkl. Deutsch & Englisch) inkl. **Live-Text** oben mittig unter der Menüleiste.
+- **Whisper Large v3 Turbo (Optional):** In den Settings unter **Models & AI** wählbar (lädt sich automatisch herunter).
+- **AI Modes (wie Wispr Flow):** *Raw*, *Clean Up*, *Email*, *Bullet Points* + eigene Custom Modes (per Drag & Drop sortierbar und komplett editierbar in den Settings).
+  - **Apple Intelligence (On-Device, macOS 26+):** Direkt eingebaut – kein Download, kein API-Key.
+  - **Lokale kleine Modelle (Ollama):** 1-Klick-Download (`Gemma 3 1B`, `Qwen 2.5 1.5B`, `Llama 3.2 1B/3B`, `Gemma 3 4B`) direkt in den Settings.
+  - **Custom Endpoint:** Unterstützt auch OpenAI, Groq, OpenRouter oder LM Studio.
+- **Horizontale History-Leiste:** Direkt im Menüleisten-Popover zum schnellen Kopieren oder Neu-Transkribieren.
 
-## Build commands
+---
 
-```bash
-just dev          # Build, package, and launch
-just build        # Debug build only
-just release      # Release build + .app bundle
-just debug-tool   # Build local debug transcription CLI
-just clean        # Remove build artifacts
-```
+## Selbst bauen (Source Code)
 
-Run the local debug CLI on an existing audio file or recording directory:
+Voraussetzungen: **macOS 14.0+**, **Swift 6.0+** (Xcode Command Line Tools).
 
 ```bash
-just debug-transcribe ~/Code/debug-stt/whisper_cpp.wav --engine whisper --preset current-app
+cd Source
+bash Scripts/build-app.sh release
 ```
 
-## Release
+Das fertige Bundle liegt danach unter `Source/build/MiniWhisper.app`.
 
-Signing, notarization, and publishing require [`asc`](https://github.com/rudrankriyam/App-Store-Connect-CLI):
+---
 
-```bash
-brew install asc
-```
-
-See `just --list` for the full set of release recipes (`sign-and-notarize`, `github-release`, `publish`, etc.).
-
-## Configuration
-
-Copy `.envrc.example` to `.envrc` and fill in your values. If using [direnv](https://direnv.net/), run `direnv allow`.
-
-For local development, ad-hoc signing works out of the box — no Apple Developer account needed.
-
-## License
-
-[MIT](LICENSE)
+Copyright © 2026 NAVID. All rights reserved.

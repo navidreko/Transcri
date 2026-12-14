@@ -14,6 +14,8 @@ final class CoreAudioInputCapture: @unchecked Sendable {
     private let controlQueue: DispatchQueue
 
     var onRMS: ((Float) -> Void)?
+    var onBands: ((Float, Float, Float, Float) -> Void)?
+    var onPCMFrames: ((UnsafePointer<Float>, Int) -> Void)?
     var onSessionFailure: ((String) -> Void)?
 
     private var audioUnit: AudioUnit?
@@ -32,6 +34,8 @@ final class CoreAudioInputCapture: @unchecked Sendable {
     private var listenersInstalled = false
     private var hasReportedFailure = false
     private let failureLock = NSLock()
+    private var lpLowState: Float = 0
+    private var lpMidState: Float = 0
 
     init(controlQueue: DispatchQueue) {
         self.controlQueue = controlQueue
@@ -406,6 +410,34 @@ final class CoreAudioInputCapture: @unchecked Sendable {
 
         let rms = sqrtf(sumOfSquares / Float(frames))
         onRMS?(rms)
+
+        // Lightweight 3-band voice energy (low <300Hz, mid 300-2500Hz, high >2500Hz)
+        if let onBands {
+            let sr = Float(max(inputFormat.mSampleRate, 16000))
+            let aLow = min(1.0, (2.0 * Float.pi * 300.0) / sr)
+            let aMid = min(1.0, (2.0 * Float.pi * 2500.0) / sr)
+            var sumLow: Float = 0
+            var sumMid: Float = 0
+            var sumHigh: Float = 0
+            var lpLow = lpLowState
+            var lpMid = lpMidState
+            for i in 0..<frames {
+                let x = monoBuffer[i]
+                lpLow += aLow * (x - lpLow)
+                lpMid += aMid * (x - lpMid)
+                let mid = lpMid - lpLow
+                let high = x - lpMid
+                sumLow += lpLow * lpLow
+                sumMid += mid * mid
+                sumHigh += high * high
+            }
+            lpLowState = lpLow
+            lpMidState = lpMid
+            let n = Float(frames)
+            onBands(sqrtf(sumLow / n), sqrtf(sumMid / n), sqrtf(sumHigh / n), rms)
+        }
+
+        onPCMFrames?(monoBuffer, frames)
 
         var outputBufferList = AudioBufferList(
             mNumberBuffers: 1,

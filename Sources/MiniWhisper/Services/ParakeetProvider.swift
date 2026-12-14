@@ -5,13 +5,21 @@ import AVFoundation
 @MainActor
 final class ParakeetProvider {
     private nonisolated(unsafe) var asrManager: AsrManager?
+    private nonisolated(unsafe) var loadedModels: AsrModels?
     private var initializationTask: Task<Void, Error>?
 
     var isInitialized: Bool { asrManager != nil }
 
     func unload() {
         asrManager = nil
+        loadedModels = nil
         initializationTask = nil
+    }
+
+    func transcribeLiveSamples(_ samples16k: [Float]) async throws -> String {
+        guard let manager = asrManager else { return "" }
+        let result = try await manager.transcribe(samples16k, source: .microphone)
+        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func initialize() async throws {
@@ -26,6 +34,7 @@ final class ParakeetProvider {
             let models = try await AsrModels.downloadAndLoad(version: .v3)
             let manager = AsrManager(config: .default)
             try await manager.initialize(models: models)
+            loadedModels = models
             asrManager = manager
         }
         initializationTask = task
@@ -49,8 +58,7 @@ final class ParakeetProvider {
 
         let startTime = Date()
 
-        nonisolated(unsafe) let unsafeManager = manager
-        let result = try await unsafeManager.transcribe(audioURL, source: .microphone)
+        let result = try await manager.transcribe(audioURL, source: .microphone)
         let processingTime = Date().timeIntervalSince(startTime)
 
         let segments = convertToSegments(result)
@@ -58,7 +66,7 @@ final class ParakeetProvider {
         return TranscriptionResult(
             text: result.text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines),
             segments: segments,
-            language: "en",
+            language: "auto",
             duration: processingTime,
             model: "parakeet-tdt-v3"
         )

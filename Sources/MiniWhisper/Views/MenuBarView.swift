@@ -18,9 +18,9 @@ struct MenuBarView: View {
                     .padding(.top, 14)
             }
 
-            VStack(spacing: 20) {
-                MicrophoneSection()
-                ShortcutSection()
+            VStack(spacing: 14) {
+                ModeSection()
+                InlineHistoryCarouselSection()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -28,17 +28,17 @@ struct MenuBarView: View {
             Divider()
                 .padding(.horizontal, 12)
 
-            StatsBarView()
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-
-            Divider()
-                .padding(.horizontal, 12)
-
             FooterBarView()
         }
-        .frame(width: 340)
+        .frame(width: 380)
+        .background(
+            ZStack(alignment: .top) {
+                OrbTheme.ambientGlow
+                    .allowsHitTesting(false)
+            }
+        )
         .environment(appState)
+        .tint(OrbTheme.accent)
     }
 }
 
@@ -48,27 +48,52 @@ private struct RecordingHeaderView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: statusIcon)
-                .font(.system(size: 13))
-                .foregroundColor(statusColor)
-                .frame(width: 20)
-                .animation(.easeInOut(duration: 0.15), value: statusIcon)
+        HStack(spacing: 11) {
+            LiquidOrbView(
+                state: (appState.recorder.state.isRecording || appState.recorder.state == .processing) ? .thinking : .idle,
+                audio: LiquidOrbAudio(
+                    low: Float(appState.recorder.bandLow),
+                    mid: Float(appState.recorder.bandMid),
+                    high: Float(appState.recorder.bandHigh),
+                    all: Float(appState.recorder.meterLevel)
+                )
+            )
+            .frame(width: 36, height: 36)
+            .clipShape(Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+            )
+            .shadow(color: statusColor.opacity(0.3), radius: 6)
 
-            Text(statusText)
-                .font(.system(size: 13, weight: .medium))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Transcri")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 6, height: 6)
+
+                    Text(statusText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+
+                    if appState.recorder.state.isRecording {
+                        Text(formatDuration(appState.recorder.currentDuration))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
 
             Spacer()
 
-            if appState.recorder.state.isRecording {
-                Text(formatDuration(appState.recorder.currentDuration))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.secondary)
-            } else if appState.isModelDownloading {
+            if appState.isModelDownloading {
                 HStack(spacing: 6) {
                     ProgressView(value: appState.modelDownloadProgress)
                         .progressViewStyle(.linear)
-                        .frame(width: 80)
+                        .frame(width: 64)
                         .controlSize(.small)
                     Text("\(Int(appState.modelDownloadProgress * 100))%")
                         .font(.system(size: 10, design: .monospaced))
@@ -77,6 +102,42 @@ private struct RecordingHeaderView: View {
             } else if !appState.isModelLoaded {
                 ProgressView()
                     .controlSize(.small)
+            } else if appState.permissions.allGranted && appState.recorder.state != .processing {
+                Button {
+                    appState.toggleRecording()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: appState.recorder.state.isRecording ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(appState.recorder.state.isRecording ? "Stop" : "Record")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundColor(appState.recorder.state.isRecording ? .white : .primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        ZStack {
+                            Capsule()
+                                .fill(appState.recorder.state.isRecording ? AnyShapeStyle(Color.red.opacity(0.82)) : AnyShapeStyle(.regularMaterial))
+                            if !appState.recorder.state.isRecording {
+                                Capsule().fill(OrbTheme.glassFill)
+                            }
+                            Capsule()
+                                .strokeBorder(
+                                    appState.recorder.state.isRecording
+                                        ? LinearGradient(colors: [Color.white.opacity(0.55), Color.red.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        : OrbTheme.glassBorder,
+                                    lineWidth: 0.9
+                                )
+                        }
+                    )
+                    .shadow(
+                        color: appState.recorder.state.isRecording ? Color.red.opacity(0.35) : OrbTheme.rose.opacity(0.24),
+                        radius: 8,
+                        y: 2
+                    )
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -186,11 +247,17 @@ private struct MicrophoneSection: View {
                         .font(.system(size: 9))
                         .foregroundColor(.secondary)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
                 .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(isHovering ? Color.primary.opacity(0.06) : Color.primary.opacity(0.04))
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11)
+                            .fill(.ultraThinMaterial)
+                        RoundedRectangle(cornerRadius: 11)
+                            .fill(isHovering ? Color.white.opacity(0.08) : Color.clear)
+                        RoundedRectangle(cornerRadius: 11)
+                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75)
+                    }
                 )
                 .contentShape(Rectangle())
             }
@@ -299,23 +366,312 @@ private struct MicPickerRow: View {
     }
 }
 
+// MARK: - Mode Section
+
+private struct ModeSection: View {
+    @Environment(AppState.self) private var appState
+    @State private var showModesPopover = false
+    @State private var isHovering = false
+
+    private var activeLabel: String {
+        if !appState.modesSettings.enabled {
+            return "Raw"
+        }
+        return appState.modesSettings.activeProfile?.name ?? "Raw"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                SectionHeader(title: "Mode", icon: "sparkles")
+                Spacer()
+                if appState.modesSettings.enabled && !(appState.modesSettings.activeProfile?.isRaw ?? true) && !appState.modesSettings.isLLMConfigured {
+                    Text("Set LLM Model")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.orange)
+                }
+            }
+
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(appState.modesSettings.profiles) { profile in
+                            let isSelected = (appState.modesSettings.enabled ? activeLabel : "Raw") == profile.name
+                            Button {
+                                if profile.isRaw {
+                                    appState.modesSettings.activeProfileId = profile.id
+                                    appState.modesSettings.enabled = false
+                                } else {
+                                    appState.modesSettings.activeProfileId = profile.id
+                                    appState.modesSettings.enabled = true
+                                }
+                                appState.modesSettings.save()
+                            } label: {
+                                Text(profile.name)
+                                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium, design: .rounded))
+                                    .foregroundColor(isSelected ? .primary : .secondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        ZStack {
+                                            Capsule()
+                                                .fill(isSelected ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.ultraThinMaterial))
+                                            if isSelected {
+                                                Capsule().fill(OrbTheme.glassFill)
+                                            }
+                                            Capsule()
+                                                .strokeBorder(
+                                                    isSelected
+                                                        ? OrbTheme.glassBorder
+                                                        : LinearGradient(
+                                                            colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)],
+                                                            startPoint: .topLeading,
+                                                            endPoint: .bottomTrailing
+                                                        ),
+                                                    lineWidth: 0.85
+                                                )
+                                        }
+                                    )
+                                    .shadow(color: isSelected ? OrbTheme.rose.opacity(0.20) : .clear, radius: 6, y: 1)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Button {
+                    SettingsWindowController.shared.show(appState: appState, initialTab: .modes)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(isHovering ? .primary : .secondary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            ZStack {
+                                Circle().fill(.ultraThinMaterial)
+                                Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                            }
+                        )
+                }
+                .buttonStyle(.plain)
+                .onHover { isHovering = $0 }
+                .help("Open Transcri Settings & Modes")
+            }
+        }
+    }
+}
+
+// MARK: - Inline Horizontal History Carousel
+
+private struct InlineHistoryCarouselSection: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                SectionHeader(title: "Recent History", icon: "clock.arrow.circlepath")
+                Spacer()
+                if !appState.recordingStore.recentHistoryItems.isEmpty {
+                    Text("\(appState.recordingStore.recentHistoryItems.count)")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
+            }
+
+            if appState.recordingStore.recentHistoryItems.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary.opacity(0.7))
+                    Text("No transcriptions yet — press Mic (F5) to start")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    }
+                )
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(appState.recordingStore.recentHistoryItems) { recording in
+                            InlineHistoryCard(recording: recording)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+}
+
+private struct InlineHistoryCard: View {
+    @Environment(AppState.self) private var appState
+    let recording: Recording
+    @State private var copied = false
+    @State private var isHovering = false
+
+    private var primaryText: String {
+        if let text = recording.transcription?.text {
+            return text
+        }
+        if recording.status == .cancelled {
+            return "Canceled recording"
+        }
+        return "No transcription"
+    }
+
+    private var isBusy: Bool {
+        appState.recorder.state.isRecording || appState.recorder.state == .processing
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(primaryText)
+                .font(.system(size: 12.5))
+                .foregroundColor(recording.transcription != nil ? .primary : .secondary)
+                .lineLimit(4)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            HStack(spacing: 6) {
+                Text(formatDate(recording.createdAt))
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary.opacity(0.8))
+
+                Spacer(minLength: 4)
+
+                if recording.transcription != nil {
+                    if recording.canRetranscribeAsNew {
+                        Button {
+                            appState.retranscribeAsNew(recording)
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(isBusy ? .secondary.opacity(0.5) : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                        .help("Re-transcribe with current model")
+                    }
+
+                    Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                        .font(.system(size: 11))
+                        .foregroundColor(copied ? .green : .secondary)
+                } else if recording.status == .cancelled && recording.canRetranscribe {
+                    Button("Retry") {
+                        appState.retranscribe(recording)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.accentColor)
+                    .disabled(isBusy)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 245, height: 114, alignment: .topLeading)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isHovering ? Color.white.opacity(0.08) : Color.clear)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        isHovering
+                            ? OrbTheme.glassBorder
+                            : LinearGradient(
+                                colors: [Color.white.opacity(0.22), Color.white.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                        lineWidth: 0.85
+                    )
+            }
+        )
+        .shadow(color: isHovering ? OrbTheme.rose.opacity(0.16) : .clear, radius: 8, y: 2)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard let text = recording.transcription?.text else { return }
+            appState.pasteboard.copy(text)
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
+                copied = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                withAnimation { copied = false }
+            }
+        }
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovering = hovering
+            }
+        }
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
 // MARK: - Shortcut Section
 
 private struct ShortcutSection: View {
     @Environment(AppState.self) private var appState
     @State private var isEditing = false
     @State private var isHovering = false
+    @State private var currentShortcut = CustomShortcutStorage.get(.toggleRecording)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Shortcut", icon: "command")
+            HStack {
+                SectionHeader(title: "Shortcut", icon: "command")
+
+                Spacer()
+
+                if currentShortcut?.isMicKey != true && !isEditing {
+                    Button {
+                        CustomShortcutStorage.set(.macMic, for: .toggleRecording)
+                        currentShortcut = .macMic
+                        appState.reloadShortcuts()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 9))
+                            Text("Use Mic (F5)")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .foregroundColor(.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.accentColor.opacity(0.12))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Replace macOS Dictation with the Mac Microphone key (F5)")
+                }
+            }
 
             if isEditing {
                 HStack(spacing: 8) {
                     ShortcutRecorderView(shortcut: Binding(
-                        get: { CustomShortcutStorage.get(.toggleRecording) },
+                        get: { currentShortcut },
                         set: { newShortcut in
                             CustomShortcutStorage.set(newShortcut, for: .toggleRecording)
+                            currentShortcut = newShortcut
                             appState.reloadShortcuts()
                             isEditing = false
                         }
@@ -348,7 +704,7 @@ private struct ShortcutSection: View {
 
                         Spacer(minLength: 12)
 
-                        if let shortcut = CustomShortcutStorage.get(.toggleRecording) {
+                        if let shortcut = currentShortcut {
                             Text(shortcut.compactDisplayString)
                                 .font(.system(size: 12, weight: .medium, design: .monospaced))
                                 .foregroundColor(.secondary)
@@ -358,11 +714,17 @@ private struct ShortcutSection: View {
                                 .foregroundColor(.secondary)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
                     .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(isHovering ? Color.primary.opacity(0.06) : Color.clear)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11)
+                                .fill(.ultraThinMaterial)
+                            RoundedRectangle(cornerRadius: 11)
+                                .fill(isHovering ? Color.white.opacity(0.08) : Color.clear)
+                            RoundedRectangle(cornerRadius: 11)
+                                .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75)
+                        }
                     )
                     .contentShape(Rectangle())
                 }
@@ -394,6 +756,16 @@ private struct PermissionsBanner: View {
                         detail: "Required for global hotkeys"
                     ) {
                         appState.permissions.openAccessibilitySettings()
+                    }
+                }
+                if !appState.permissions.inputMonitoringGranted {
+                    PermissionRow(
+                        icon: "ear.badge.waveform",
+                        label: "Input Monitoring",
+                        detail: "Required to capture key events"
+                    ) {
+                        appState.permissions.requestInputMonitoring()
+                        appState.permissions.openInputMonitoringSettings()
                     }
                 }
 
@@ -461,19 +833,17 @@ private struct PermissionRow: View {
 
 private struct FooterBarView: View {
     @Environment(AppState.self) private var appState
-    @StateObject private var launchManager = LaunchAtLoginManager.shared
-    @State private var showHistory = false
-    @State private var showReplacements = false
     @State private var showModelPicker = false
     @State private var showCustomConfig = false
-    @State private var showLaunchAtLogin = false
+
+    private let orbAccent = OrbTheme.accent
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             Spacer()
 
             if appState.transcriptionMode == .custom {
-                FooterButton(icon: "gearshape", label: "Config", color: appState.customProviderSettings.isConfigured ? .accentColor : .orange) {
+                FooterButton(icon: "gearshape", label: "Config", color: appState.customProviderSettings.isConfigured ? orbAccent : .orange) {
                     showCustomConfig.toggle()
                 }
                 .popover(isPresented: $showCustomConfig, arrowEdge: .bottom) {
@@ -482,56 +852,26 @@ private struct FooterBarView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
 
-            FooterButton(icon: modelPickerIcon, label: "Model", color: appState.transcriptionMode == .english ? .secondary : .accentColor) {
+            FooterButton(icon: "gearshape.fill", label: "Settings", color: orbAccent) {
+                SettingsWindowController.shared.show(appState: appState, initialTab: .modes)
+            }
+
+            FooterButton(icon: modelPickerIcon, label: "Model", color: appState.transcriptionMode == .english ? .secondary : orbAccent) {
                 showModelPicker.toggle()
             }
             .popover(isPresented: $showModelPicker, arrowEdge: .bottom) {
                 ModelPickerView()
             }
 
-            FooterButton(icon: "folder.fill", label: "Files", color: .secondary) {
-                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: Recording.baseDirectory.deletingLastPathComponent().path)
-            }
-
-            FooterButton(icon: "arrow.left.arrow.right", label: "Replace", color: appState.replacementSettings.enabled ? .primary : .secondary) {
-                showReplacements.toggle()
-            }
-            .popover(isPresented: $showReplacements, arrowEdge: .bottom) {
-                ReplacementsView(
-                    settings: Binding(
-                        get: { appState.replacementSettings },
-                        set: { appState.replacementSettings = $0 }
-                    ),
-                    onSave: { appState.replacementSettings.save() }
-                )
-            }
-
-            FooterButton(icon: "clock.arrow.circlepath", label: "History", color: .secondary) {
-                showHistory.toggle()
-            }
-            .popover(isPresented: $showHistory, arrowEdge: .bottom) {
-                HistoryPopoverView()
-            }
-
-            FooterButton(icon: launchManager.isEnabled ? "power.circle.fill" : "power.circle", label: "Login", color: launchManager.isEnabled ? .accentColor : .secondary) {
-                showLaunchAtLogin.toggle()
-            }
-            .popover(isPresented: $showLaunchAtLogin, arrowEdge: .bottom) {
-                LaunchAtLoginPopoverView()
-            }
-
-            FooterButton(icon: "xmark.circle", label: "Quit", color: .red) {
+            FooterButton(icon: "xmark.circle", label: "Quit", color: .red.opacity(0.85)) {
                 NSApplication.shared.terminate(nil)
             }
 
             Spacer()
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .animation(.easeInOut(duration: 0.15), value: appState.transcriptionMode)
-        .onAppear {
-            launchManager.refresh()
-        }
     }
 
     private var modelPickerIcon: String {
@@ -591,7 +931,7 @@ private struct LaunchAtLoginPopoverView: View {
                 .tracking(0.5)
 
             Toggle(
-                "Start MiniWhisper when you log in",
+                "Start Transcri when you log in",
                 isOn: Binding(
                     get: { launchManager.isEnabled },
                     set: { launchManager.isEnabled = $0 }

@@ -8,6 +8,16 @@ enum FnKeyCode {
     static func isFnKey(_ keyCode: UInt16) -> Bool { keyCodes.contains(keyCode) }
 }
 
+// Mac Microphone / Dictation key (F5) is remapped at HID level to F18 (kVK_F18 = 79);
+// legacy keyCodes 176/177 are migrated to canonicalKeyCode on load.
+enum MicKeyCode {
+    static let canonicalKeyCode: UInt16 = UInt16(kVK_F18)
+    static let legacyKeyCodes: Set<UInt16> = [176, 177]
+    static func isMicKey(_ keyCode: UInt16) -> Bool {
+        keyCode == canonicalKeyCode || legacyKeyCodes.contains(keyCode)
+    }
+}
+
 extension CGEventFlags {
     var modifierFlags: NSEvent.ModifierFlags {
         var m = NSEvent.ModifierFlags()
@@ -45,11 +55,14 @@ struct CustomShortcut: Codable, Equatable, Hashable {
 
     func matches(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, fnPressed: Bool) -> Bool {
         guard self.keyCode == keyCode else { return false }
-        return self.command == modifiers.contains(.command)
+        let modifiersMatch = self.command == modifiers.contains(.command)
             && self.option == modifiers.contains(.option)
             && self.control == modifiers.contains(.control)
             && self.shift == modifiers.contains(.shift)
-            && self.fn == fnPressed
+        if isMicKey {
+            return modifiersMatch
+        }
+        return modifiersMatch && self.fn == fnPressed
     }
 
     var compactDisplayString: String {
@@ -67,8 +80,14 @@ struct CustomShortcut: Codable, Equatable, Hashable {
         Self.keyCodeToDisplayName(keyCode)
     }
 
+    static let macMic = CustomShortcut(keyCode: MicKeyCode.canonicalKeyCode)
+
     var isFnOnly: Bool {
         FnKeyCode.isFnKey(keyCode) && !command && !option && !control && !shift
+    }
+
+    var isMicKey: Bool {
+        MicKeyCode.isMicKey(keyCode) && !command && !option && !control && !shift && !fn
     }
 
     static func keyCodeToDisplayName(_ keyCode: UInt16) -> String {
@@ -148,6 +167,7 @@ struct CustomShortcut: Codable, Equatable, Hashable {
         case kVK_ANSI_Slash: return "/"
         case 179: return "Fn"
         case 63: return "Fn"
+        case kVK_F18, 176, 177: return "Mic (F5)"
         default: return "Key \(keyCode)"
         }
     }
@@ -173,10 +193,20 @@ final class CustomShortcutStorage {
         }
 
         var result: [CustomShortcutName: CustomShortcut] = [:]
+        var needsMigration = false
         for (key, value) in stringKeyed {
             if let name = CustomShortcutName(rawValue: key) {
-                result[name] = value
+                if MicKeyCode.legacyKeyCodes.contains(value.keyCode) {
+                    result[name] = .macMic
+                    needsMigration = true
+                } else {
+                    result[name] = value
+                }
             }
+        }
+
+        if needsMigration {
+            saveAll(result)
         }
 
         for name in CustomShortcutName.allCases {
@@ -215,7 +245,7 @@ final class CustomShortcutStorage {
 
     static func defaultShortcuts() -> [CustomShortcutName: CustomShortcut] {
         [
-            .toggleRecording: CustomShortcut(keyCode: UInt16(kVK_ANSI_R), option: true, shift: true),
+            .toggleRecording: .macMic,
             .cancelRecording: CustomShortcut(keyCode: UInt16(kVK_Escape)),  // Escape
         ]
     }

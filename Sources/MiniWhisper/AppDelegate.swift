@@ -29,6 +29,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupPopover()
         observeIconState()
 
+        if !OnboardingStorage.hasCompleted {
+            WelcomeWindowController.shared.show(appState: appState)
+        }
+
         Task {
             await setupServices()
         }
@@ -70,6 +74,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         withObservationTracking {
             _ = self.appState.recorder.state
             _ = self.appState.recorder.meterLevel
+            _ = self.appState.recorder.bandLow
+            _ = self.appState.recorder.bandMid
+            _ = self.appState.recorder.bandHigh
+            _ = self.appState.recorder.currentDuration
+            _ = self.appState.liveTranscript
+            _ = self.appState.modesSettings
         } onChange: {
             Task { @MainActor [weak self] in
                 self?.updateIcon()
@@ -82,6 +92,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = MenuBarIconRenderer.render(
             state: appState.recorder.state,
             meterLevel: appState.recorder.meterLevel
+        )
+        let orbAudio = LiquidOrbAudio(
+            low: Float(appState.recorder.bandLow),
+            mid: Float(appState.recorder.bandMid),
+            high: Float(appState.recorder.bandHigh),
+            all: Float(appState.recorder.meterLevel)
+        )
+        let activeModeName: String? = {
+            guard appState.modesSettings.enabled,
+                  let profile = appState.modesSettings.activeProfile,
+                  !profile.isRaw else { return nil }
+            return profile.name
+        }()
+        OrbHUDWindowController.shared.update(
+            state: appState.recorder.state,
+            orbAudio: orbAudio,
+            duration: appState.recorder.currentDuration,
+            liveTranscript: appState.liveTranscript,
+            activeModeName: activeModeName
         )
     }
 
@@ -124,16 +153,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             manager?.start()
         }
 
-        if permissions.accessibilityGranted {
-            log.info("Starting hotkey manager (accessibility already granted)")
+        if permissions.accessibilityGranted && permissions.inputMonitoringGranted {
+            log.info("Starting hotkey manager (accessibility & input monitoring already granted)")
             manager.start()
         } else {
-            permissions.openAccessibilitySettings()
+            if !permissions.accessibilityGranted {
+                permissions.openAccessibilitySettings()
+            }
+            if !permissions.inputMonitoringGranted {
+                permissions.requestInputMonitoring()
+                permissions.openInputMonitoringSettings()
+            }
             permissions.startPolling()
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        hotkeyManager?.stop()
         if let activity = appNapActivity {
             ProcessInfo.processInfo.endActivity(activity)
             appNapActivity = nil

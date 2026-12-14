@@ -23,14 +23,35 @@ enum RecordingState: Equatable, Sendable {
 /// callback thread to the MainActor-isolated AudioRecorder. Uses atomic-style
 /// access through os_unfair_lock so the audio thread never blocks.
 final class MeterBridge: Sendable {
-    private let _lock = OSAllocatedUnfairLock(initialState: Float(0))
+    private let _lock = OSAllocatedUnfairLock(initialState: (Float(0), Float(0), Float(0), Float(0)))
 
-    func store(_ value: Float) {
-        _lock.withLock { $0 = value }
+    func store(low: Float, mid: Float, high: Float, all: Float) {
+        _lock.withLock { $0 = (low, mid, high, all) }
     }
 
-    func load() -> Float {
+    func load() -> (low: Float, mid: Float, high: Float, all: Float) {
         _lock.withLock { $0 }
+    }
+}
+
+final class StreamingAudioBridge: Sendable {
+    private let _lock = OSAllocatedUnfairLock(initialState: [Float]())
+
+    func append(_ pointer: UnsafePointer<Float>, count: Int) {
+        let chunk = Array(UnsafeBufferPointer(start: pointer, count: count))
+        _lock.withLock { $0.append(contentsOf: chunk) }
+    }
+
+    func drain() -> [Float] {
+        _lock.withLock {
+            let out = $0
+            $0.removeAll(keepingCapacity: true)
+            return out
+        }
+    }
+
+    func clear() {
+        _lock.withLock { $0.removeAll(keepingCapacity: false) }
     }
 }
 
@@ -44,6 +65,9 @@ final class AudioRecorder: Sendable {
     /// Normalized microphone level (0...1) for menu bar meter display.
     /// Updated ~10-12 Hz while recording; resets to 0 when not recording.
     var meterLevel: Double = 0
+    var bandLow: Double = 0
+    var bandMid: Double = 0
+    var bandHigh: Double = 0
     var onRecordingInterrupted: ((String) -> Void)?
 
     private let hardwareQueue = DispatchQueue(label: "com.miniwhisper.audio.hardware", qos: .userInitiated)
@@ -52,8 +76,12 @@ final class AudioRecorder: Sendable {
     private var durationTimer: Timer?
     private var recordingStartTime: Date?
     private let meterBridge = MeterBridge()
+    private let streamingBridge = StreamingAudioBridge()
     /// Smoothed dBFS value retained between timer ticks for asymmetric smoothing
     private var smoothedDB: Float = -60
+    private var smoothedLowDB: Float = -60
+    private var smoothedMidDB: Float = -60
+    private var smoothedHighDB: Float = -60
     private var transitionInFlight = false
 
     func startRecording(to url: URL, resolvedDevice: ResolvedRecordingDevice) async throws {
@@ -74,8 +102,13 @@ final class AudioRecorder: Sendable {
 
         let capture = CoreAudioInputCapture(controlQueue: hardwareQueue)
         let bridge = meterBridge
-        capture.onRMS = { rms in
-            bridge.store(rms)
+        let pcmBridge = streamingBridge
+        pcmBridge.clear()
+        capture.onBands = { low, mid, high, all in
+            bridge.store(low: low, mid: mid, high: high, all: all)
+        }
+        capture.onPCMFrames = { ptr, count in
+            pcmBridge.append(ptr, count: count)
         }
         capture.onSessionFailure = { [weak self] message in
             Task { @MainActor [weak self] in
@@ -102,7 +135,7 @@ final class AudioRecorder: Sendable {
         actualInputDeviceName = sessionInfo.deviceName
         state = .recording
 
-        durationTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        durationTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, let start = self.recordingStartTime else { return }
                 self.currentDuration = Date().timeIntervalSince(start)
@@ -111,20 +144,26 @@ final class AudioRecorder: Sendable {
         }
     }
 
+    func drainStreamingSamples() -> [Float] {
+        streamingBridge.drain()
+    }
+
     // MARK: - Meter
 
-    /// Reads the latest RMS from the audio thread bridge, converts to dBFS,
+    /// Reads the latest 3-band RMS from the audio thread bridge, converts to dBFS,
     /// applies a noise gate and asymmetric smoothing, then normalizes to 0...1.
     private func updateMeterLevel() {
-        let rms = meterBridge.load()
-        let db = AudioRecorder.rmsToDBFS(rms)
-
-        // Asymmetric smoothing: rise fast so speech feels responsive,
-        // fall slow so bars don't flicker between words.
-        let alpha: Float = db > smoothedDB ? 0.6 : 0.15
-        smoothedDB += alpha * (db - smoothedDB)
-
-        meterLevel = AudioRecorder.normalizeMeter(dbFS: smoothedDB)
+        let bands = meterBridge.load()
+        func smooth(_ rms: Float, current: inout Float) -> Double {
+            let db = AudioRecorder.rmsToDBFS(rms)
+            let alpha: Float = db > current ? 0.65 : 0.22
+            current += alpha * (db - current)
+            return AudioRecorder.normalizeMeter(dbFS: current)
+        }
+        meterLevel = smooth(bands.all, current: &smoothedDB)
+        bandLow = smooth(bands.low, current: &smoothedLowDB)
+        bandMid = smooth(bands.mid, current: &smoothedMidDB)
+        bandHigh = smooth(bands.high, current: &smoothedHighDB)
     }
 
     /// Convert linear RMS amplitude to dBFS. Clamps silence to -60 dB
@@ -155,7 +194,14 @@ final class AudioRecorder: Sendable {
         recordingURL = nil
         recordingStartTime = nil
         meterLevel = 0
+        bandLow = 0
+        bandMid = 0
+        bandHigh = 0
         smoothedDB = -60
+        smoothedLowDB = -60
+        smoothedMidDB = -60
+        smoothedHighDB = -60
+        streamingBridge.clear()
 
         state = .processing
         return url
@@ -178,7 +224,14 @@ final class AudioRecorder: Sendable {
         recordingStartTime = nil
         currentDuration = 0
         meterLevel = 0
+        bandLow = 0
+        bandMid = 0
+        bandHigh = 0
         smoothedDB = -60
+        smoothedLowDB = -60
+        smoothedMidDB = -60
+        smoothedHighDB = -60
+        streamingBridge.clear()
 
         state = .idle
     }
@@ -196,7 +249,14 @@ final class AudioRecorder: Sendable {
         recordingStartTime = nil
         currentDuration = 0
         meterLevel = 0
+        bandLow = 0
+        bandMid = 0
+        bandHigh = 0
         smoothedDB = -60
+        smoothedLowDB = -60
+        smoothedMidDB = -60
+        smoothedHighDB = -60
+        streamingBridge.clear()
         state = .error(message)
 
         if let url = failedURL {
@@ -244,7 +304,14 @@ final class AudioRecorder: Sendable {
     func reset() {
         currentDuration = 0
         meterLevel = 0
+        bandLow = 0
+        bandMid = 0
+        bandHigh = 0
         smoothedDB = -60
+        smoothedLowDB = -60
+        smoothedMidDB = -60
+        smoothedHighDB = -60
+        streamingBridge.clear()
         state = .idle
     }
 }
