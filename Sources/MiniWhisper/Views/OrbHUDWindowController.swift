@@ -95,14 +95,13 @@ struct OrbHUDView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .strokeBorder(OrbTheme.glassBorder, lineWidth: 1.05)
             }
         )
-        .shadow(color: OrbTheme.rose.opacity(0.24), radius: 18, y: 4)
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private func formatDuration(_ duration: TimeInterval) -> String {
@@ -194,11 +193,16 @@ final class OrbHUDWindowController: Sendable {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.ignoresMouseEvents = true
 
         let hostingView = NSHostingView(rootView: OrbHUDView(model: model))
         hostingView.autoresizingMask = [.width, .height]
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.layer?.cornerRadius = 26
+        hostingView.layer?.cornerCurve = .continuous
+        hostingView.layer?.masksToBounds = true
         panel.contentView = hostingView
         positionPanel(panel, size: size, animated: false)
         panel.alphaValue = 0
