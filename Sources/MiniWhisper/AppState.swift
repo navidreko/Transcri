@@ -182,6 +182,160 @@ final class AppState: Sendable {
         }
     }
 
+    func transcribeImportedFile(at sourceURL: URL) {
+        guard recorder.state.isIdle else {
+            toast.showError(title: "Busy", message: "Wait for the current recording/transcription to finish.")
+            return
+        }
+        guard isModelLoaded else {
+            toast.showError(title: "Model Not Ready", message: "Please wait for the model to finish loading.")
+            return
+        }
+
+        recorder.state = .processing
+
+        Task {
+            await transcribeImportedFileFlow(sourceURL: sourceURL)
+        }
+    }
+
+    private func transcribeImportedFileFlow(sourceURL: URL) async {
+        let recordingId = Recording.generateId()
+        let dir = Recording.baseDirectory.appendingPathComponent(recordingId)
+        let targetWavURL = dir.appendingPathComponent("audio.wav")
+
+        let accessing = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let audioDuration = try await Self.convertToWav16kMono(from: sourceURL, to: targetWavURL)
+
+            let result: TranscriptionResult
+            switch transcriptionMode {
+            case .english:
+                result = try await parakeet.transcribe(audioURL: targetWavURL)
+            case .multilingual:
+                result = try await whisper.transcribe(audioURL: targetWavURL)
+            case .custom:
+                result = try await customProvider.transcribe(audioURL: targetWavURL, settings: customProviderSettings)
+            }
+
+            guard recorder.state == .processing else { return }
+
+            guard !result.text.isEmpty else {
+                recorder.reset()
+                toast.showError(title: "Empty Transcription", message: "No speech detected in \(sourceURL.lastPathComponent).")
+                return
+            }
+
+            let finalText = await applyReplacementsAndMode(result.text)
+            pasteboard.copy(finalText)
+
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: targetWavURL.path)[.size] as? Int64) ?? 0
+            let recording = Recording(
+                id: recordingId,
+                createdAt: Date(),
+                recording: RecordingInfo(
+                    duration: audioDuration,
+                    sampleRate: 16000,
+                    channels: 1,
+                    fileSize: fileSize,
+                    inputDevice: sourceURL.lastPathComponent
+                ),
+                transcription: RecordingTranscription(
+                    text: finalText,
+                    segments: result.segments,
+                    language: result.language,
+                    model: result.model,
+                    transcriptionDuration: result.duration
+                ),
+                configuration: RecordingConfiguration(
+                    voiceModel: result.model,
+                    language: result.language
+                ),
+                status: .completed
+            )
+
+            try recordingStore.saveWithExistingAudio(recording)
+            analyticsStore.record(
+                duration: audioDuration,
+                wordCount: result.text.split(separator: " ").count
+            )
+            recorder.reset()
+            toast.show(ToastMessage(
+                type: .success,
+                title: "Transcribed & Copied",
+                message: "\(sourceURL.lastPathComponent) copied to clipboard"
+            ))
+        } catch {
+            guard recorder.state == .processing else { return }
+            try? FileManager.default.removeItem(at: dir)
+            recorder.reset()
+            toast.showError(title: "File Transcription Failed", message: error.localizedDescription)
+        }
+    }
+
+    /// Converts any dropped audio/video file to 16 kHz mono WAV using `afconvert`
+    /// (built into macOS) with an `ffmpeg` fallback for video/ogg/webm containers.
+    nonisolated private static func convertToWav16kMono(from sourceURL: URL, to targetURL: URL) async throws -> TimeInterval {
+        try await Task.detached(priority: .userInitiated) {
+            func run(_ executable: String, _ args: [String]) -> Int32 {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: executable)
+                p.arguments = args
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                do {
+                    try p.run()
+                    p.waitUntilExit()
+                    return p.terminationStatus
+                } catch {
+                    return -1
+                }
+            }
+
+            // 1. Try macOS built-in afconvert (handles wav, m4a, mp3, aac, caf, aiff, flac, mp4 audio)
+            let afStatus = run("/usr/bin/afconvert", [
+                "-f", "WAVE",
+                "-d", "LEI16@16000",
+                "-c", "1",
+                sourceURL.path,
+                targetURL.path
+            ])
+
+            if afStatus != 0 || !FileManager.default.fileExists(atPath: targetURL.path) {
+                // 2. Fallback to ffmpeg if installed (handles mov, mkv, webm, ogg, opus, etc.)
+                let ffmpegPaths = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+                var converted = false
+                for ffmpeg in ffmpegPaths where FileManager.default.isExecutableFile(atPath: ffmpeg) {
+                    let st = run(ffmpeg, [
+                        "-y", "-i", sourceURL.path,
+                        "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+                        targetURL.path
+                    ])
+                    if st == 0 && FileManager.default.fileExists(atPath: targetURL.path) {
+                        converted = true
+                        break
+                    }
+                }
+                if !converted {
+                    throw NSError(
+                        domain: "TranscriImport",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Unsupported audio/video format: \(sourceURL.lastPathComponent)"]
+                    )
+                }
+            }
+
+            let audioFile = try AVAudioFile(forReading: targetURL)
+            let duration = Double(audioFile.length) / max(1, audioFile.processingFormat.sampleRate)
+            return duration
+        }.value
+    }
+
     // MARK: - Transcription
 
     private func transcribe(audioURL: URL, recordingId: String, duration: TimeInterval, sampleRate: Double, inputDeviceName: String) async {

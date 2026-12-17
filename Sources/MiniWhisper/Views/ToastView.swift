@@ -3,11 +3,13 @@ import SwiftUI
 enum ToastType {
     case error
     case warning
+    case success
 
     var icon: String {
         switch self {
         case .error: return "xmark.circle.fill"
         case .warning: return "exclamationmark.triangle.fill"
+        case .success: return "checkmark.circle.fill"
         }
     }
 
@@ -15,6 +17,7 @@ enum ToastType {
         switch self {
         case .error: return .red
         case .warning: return .orange
+        case .success: return .green
         }
     }
 }

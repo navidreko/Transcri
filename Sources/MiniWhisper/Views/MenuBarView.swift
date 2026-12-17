@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MenuBarView: View {
     @Environment(AppState.self) private var appState
@@ -20,6 +21,7 @@ struct MenuBarView: View {
 
             VStack(spacing: 14) {
                 ModeSection()
+                DropToTranscribeSection()
                 InlineHistoryCarouselSection()
             }
             .padding(.horizontal, 16)
@@ -457,6 +459,107 @@ private struct ModeSection: View {
                 .onHover { isHovering = $0 }
                 .help("Open Transcri Settings & Modes")
             }
+        }
+    }
+}
+
+// MARK: - Drag & Drop Audio File Section
+
+private struct DropToTranscribeSection: View {
+    @Environment(AppState.self) private var appState
+    @State private var isTargeted = false
+    @State private var isHovering = false
+
+    private var isProcessing: Bool {
+        appState.recorder.state == .processing
+    }
+
+    var body: some View {
+        Button {
+            pickFile()
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(isTargeted ? OrbTheme.accent.opacity(0.24) : Color.primary.opacity(0.07))
+                        .frame(width: 28, height: 28)
+                    if isProcessing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: isTargeted ? "arrow.down.circle.fill" : "waveform.badge.plus")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(isTargeted ? OrbTheme.accent : .secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(isProcessing ? "Transcribing file…" : (isTargeted ? "Drop to transcribe" : "Drop audio or video file"))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundColor(.primary)
+                    Text(isTargeted ? "Will transcribe with active model & mode" : "MP3, M4A, WAV, MP4, MOV · or click to browse")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    if isTargeted || isHovering {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(isTargeted ? AnyShapeStyle(OrbTheme.glassFill) : AnyShapeStyle(Color.white.opacity(0.05)))
+                    }
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(
+                            isTargeted
+                                ? AnyShapeStyle(OrbTheme.glassBorder)
+                                : AnyShapeStyle(Color.white.opacity(isHovering ? 0.28 : 0.16)),
+                            style: StrokeStyle(lineWidth: isTargeted ? 1.2 : 0.9, dash: isTargeted ? [] : [5, 4])
+                        )
+                }
+            )
+            .shadow(color: isTargeted ? OrbTheme.rose.opacity(0.24) : .clear, radius: 10, y: 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(appState.recorder.state.isRecording || isProcessing)
+        .onHover { isHovering = $0 }
+        .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+            guard let provider = providers.first else { return false }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                var resolvedURL: URL?
+                if let data = item as? Data {
+                    resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                } else if let url = item as? URL {
+                    resolvedURL = url
+                } else if let str = item as? String {
+                    resolvedURL = URL(string: str)
+                }
+                guard let url = resolvedURL, url.isFileURL else { return }
+                Task { @MainActor in
+                    appState.transcribeImportedFile(at: url)
+                }
+            }
+            return true
+        }
+    }
+
+    private func pickFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Audio or Video File"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.audio, .movie, .mpeg4Audio, .mp3, .wav]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            appState.transcribeImportedFile(at: url)
         }
     }
 }
